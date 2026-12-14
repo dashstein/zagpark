@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ZagPark Tool</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+      color: #1f2933;
+      background: #f5f6f8;
+    }
+    header {
+      background: #041e42;
+      color: #fff;
+      text-align: center;
+      padding: 2rem 1rem;
+      border-bottom: 4px solid #c8102e;
+    }
+    header h1 { margin: 0 0 .25rem; font-size: 2rem; }
+    header p { margin: 0; color: #c8d0dc; }
+    header a { color: #fff; font-size: .9rem; }
+    main { max-width: 640px; margin: 0 auto; padding: 1.5rem 1rem; }
+    .card {
+      background: #fff;
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin-bottom: 1.25rem;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, .1);
+    }
+    h2 { margin: 0 0 .75rem; color: #041e42; font-size: 1.25rem; }
+    label { display: block; font-weight: 600; margin: 1rem 0 .25rem; color: #041e42; }
+    label:first-of-type { margin-top: 0; }
+    select {
+      width: 100%;
+      padding: .7rem;
+      font-size: 1rem;
+      border: 1px solid #9aa5b1;
+      border-radius: 6px;
+      background: #fff;
+    }
+    button {
+      margin-top: 1.25rem;
+      width: 100%;
+      padding: .85rem;
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: #fff;
+      background: #c8102e;
+      border: 0;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button:hover, button:focus { background: #a30d25; }
+    #result[hidden] { display: none; }
+    .status { margin: 0 0 .5rem; font-size: 1.6rem; font-weight: 800; }
+    .ok { border-left: 8px solid #1e8449; }
+    .ok .status { color: #1e8449; }
+    .ticket { border-left: 8px solid #c8102e; }
+    .ticket .status { color: #c8102e; }
+    .warn {
+      background: #fff4d6;
+      border: 1px solid #e0b64a;
+      border-radius: 6px;
+      padding: .6rem .8rem;
+      margin: .75rem 0;
+    }
+    .fine { font-weight: 700; }
+    ul { margin: .25rem 0 0; padding-left: 1.25rem; }
+    h3 { margin: 1rem 0 .25rem; color: #041e42; font-size: 1rem; }
+    .note {
+      font-size: .9rem;
+      color: #52606d;
+      border-top: 1px solid #d9dee4;
+      margin-top: 1rem;
+      padding-top: .75rem;
+    }
+    footer { text-align: center; padding: 1rem; color: #52606d; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ZagPark</h1>
+    <p>Can you park there?</p>
+    <a href="index.html">&larr; Back to home</a>
+  </header>
+
+  <main>
+    <form id="form" class="card">
+      <label for="permit">What permit do you have?</label>
+      <select id="permit" required></select>
+
+      <label for="lot">Which lot do you want to park in?</label>
+      <select id="lot" required></select>
+
+      <label for="duration">How long are you staying?</label>
+      <select id="duration" required></select>
+
+      <button type="submit">Check parking</button>
+    </form>
+
+    <section id="result" class="card" hidden aria-live="polite"></section>
+  </main>
+
+  <footer>
+    <p>Built by Dashiell Stein</p>
+  </footer>
+
+  <script src="rules.js"></script>
+  <script>
+    (function () {
+      var R = ZAGPARK_RULES;
+      var $ = function (id) { return document.getElementById(id); };
+
+      function fillSelect(el, items, labelFn) {
+        items.forEach(function (item) {
+          var o = document.createElement("option");
+          o.value = item.id;
+          o.textContent = labelFn(item);
+          el.appendChild(o);
+        });
+      }
+      fillSelect($("permit"), R.permits, function (p) { return p.label; });
+      fillSelect($("duration"), R.durations, function (d) { return d.label; });
+
+      // Group lots by type in the lot dropdown.
+      var groups = [
+        ["green", "Green lots"], ["red", "Red lots (staff/faculty)"],
+        ["orange", "Orange lot"], ["yellow", "Yellow lots"], ["visitor", "Visitor stalls"]
+      ];
+      groups.forEach(function (g) {
+        var lots = R.lots.filter(function (l) { return l.type === g[0]; });
+        if (!lots.length) return;
+        var og = document.createElement("optgroup");
+        og.label = g[1];
+        lots.forEach(function (l) {
+          var o = document.createElement("option");
+          o.value = l.id;
+          o.textContent = l.name;
+          og.appendChild(o);
+        });
+        $("lot").appendChild(og);
+      });
+
+      function byId(list, id) {
+        return list.filter(function (x) { return x.id === id; })[0];
+      }
+
+      function money(n) { return "$" + n; }
+
+      // Returns { ok, reason, fine, warning }
+      function evaluate(permit, lot, duration) {
+        var F = R.fines, T = R.text;
+        var hasPermit = permit.color !== null;
+        var overDuration = duration.id !== "short";
+
+        if (lot.type === R.visitorLotType) {
+          if (hasPermit) {
+            return { ok: false, fine: F.studentInVisitorStall,
+              reason: T.visitorOnly + " With a permit, you should park in a lot that matches it." };
+          }
+          if (!overDuration) {
+            return { ok: true, reason: T.visitorOnly + " Under 2 hours fits a two hour stall." };
+          }
+          return { ok: false, fine: F.overTimeLimit, possibleFine: true,
+            reason: "This is a two hour visitor stall, and you plan to stay longer. Exceeding the time limit is a " + money(F.overTimeLimit) + " fine.",
+            warning: T.timeUnconfirmed };
+        }
+
+        if (!hasPermit) {
+          return { ok: false, fine: F.noPermit,
+            reason: "You need a current permit to park in a " + lot.type + " lot." };
+        }
+
+        if (lot.type === R.anyPermitLotType) {
+          return { ok: true,
+            reason: "Any car with a current permit may park in a green lot. " + T.enforcement };
+        }
+        if (lot.type === permit.color) {
+          return { ok: true,
+            reason: "Your " + permit.label + " permit matches this " + lot.type + " lot. " + T.enforcement };
+        }
+        return { ok: false, fine: F.unauthorized,
+          reason: "This is a " + lot.type + " lot and your permit is " + permit.color + ". Each car may only park in lots matching its permit color, plus green lots." };
+      }
+
+      function allowedLots(permit) {
+        if (permit.color === null) {
+          return { lots: R.lots.filter(function (l) { return l.type === R.visitorLotType; }) };
+        }
+        var lots = R.lots.filter(function (l) {
+          return l.type === R.anyPermitLotType || l.type === permit.color;
+        });
+        return { lots: lots, yellowNote: permit.color === "yellow" };
+      }
+
+      function el(tag, cls, text) {
+        var e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined) e.textContent = text;
+        return e;
+      }
+
+      function render(permit, lot, duration, res) {
+        var box = $("result");
+        box.innerHTML = "";
+        box.className = "card " + (res.ok ? "ok" : "ticket");
+
+        box.appendChild(el("p", "status", res.ok ? "You can park here" : "You could get a ticket here"));
+        box.appendChild(el("p", null, lot.name + " • " + permit.label + " • " + duration.label));
+        box.appendChild(el("p", null, res.reason));
+
+        if (res.warning) box.appendChild(el("div", "warn", "⚠ " + res.warning));
+
+        if (!res.ok) {
+          var amount = res.fine;
+          var fineText = (res.possibleFine ? "Possible fine: " : "Fine: ") + money(amount);
+          box.appendChild(el("p", "fine", fineText));
+          box.appendChild(el("p", null, R.text.fineDiscount + " (" + money(amount / 2) + " instead of " + money(amount) + ".)"));
+        }
+
+        var allowed = allowedLots(permit);
+        box.appendChild(el("h3", null, "Lots your permit IS allowed in"));
+        var ul = el("ul");
+        allowed.lots.forEach(function (l) { ul.appendChild(el("li", null, l.name)); });
+        if (allowed.yellowNote) ul.appendChild(el("li", null, "Yellow lots: " + R.text.yellowUnknown));
+        box.appendChild(ul);
+
+        box.appendChild(el("h3", null, "Good to know"));
+        var info = el("ul");
+        R.fineLabels.forEach(function (f) {
+          info.appendChild(el("li", null, f.label + ": " + money(R.fines[f.key])));
+        });
+        info.appendChild(el("li", null, R.text.cityStreets));
+        box.appendChild(info);
+
+        box.appendChild(el("p", "note", R.text.disclaimer));
+        box.hidden = false;
+        box.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+
+      $("form").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var permit = byId(R.permits, $("permit").value);
+        var lot = byId(R.lots, $("lot").value);
+        var duration = byId(R.durations, $("duration").value);
+        render(permit, lot, duration, evaluate(permit, lot, duration));
+      });
+    })();
+  </script>
+</body>
+</html>
